@@ -77,3 +77,27 @@ go test ./internal/httpapi -run '^$' -bench '^BenchmarkDecisionTransport$' -benc
 ```
 
 Compare `HTTP_Unix` com `HTTP_TCP` e `WSS` com `HTTPS_TCP`. O benchmark roda na mesma máquina. A validação LAN precisa repetir a comparação HTTPS/WSS entre duas máquinas representativas da implantação.
+
+### Benchmark entre duas máquinas
+
+No servidor da LAN, configure um proxy HTTPS com certificado confiável. Encaminhe as rotas de avaliação e a rota de identificação da fixture ao listener HTTP local, preserve o upgrade e sobrescreva `X-Forwarded-Proto` com `https`. Use um token exclusivo de benchmark de pelo menos 32 caracteres, disponibilizado como `DECISIONS_BENCH_TOKEN` nas duas máquinas.
+
+```sh
+DECISIONS_BENCH_LISTEN=127.0.0.1:18789 \
+  go test ./internal/httpapi -run '^TestServeDecisionLANFixture$' -count=1 -v
+```
+
+A fixture serve `/__decision_benchmark_fixture`, `/v1/projects/acme/decisions/evaluate` e `/v1/projects/acme/decisions/ws`. Ela termina após 15 minutos e responde por um provedor simulado. No cliente da LAN, a verificação inicial exige que o endpoint confirme ser essa fixture. O benchmark de WSS falha se o transporte principal ficar indisponível, para evitar amostras HTTP por fallback.
+
+```sh
+DECISIONS_BENCH_HTTPS_URL=https://middleware-bench.example \
+  go test ./internal/httpapi -run '^$' -bench '^BenchmarkDecisionLAN$' -benchtime=2500x -count=5
+```
+
+### Smoke com a OpenAI
+
+O teste opt-in usa estado temporário, configura o provider com `OPENAI_API_KEY` e executa uma avaliação real. Ele registra a latência de ponta a ponta de uma chamada. A medição é independente do p95 do transporte.
+
+```sh
+DECISIONS_LIVE_OPENAI=1 go test ./internal/httpapi -run '^TestDecisionOpenAILive$' -count=1 -v
+```
