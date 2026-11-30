@@ -71,7 +71,11 @@ func NewClient(options ClientOptions) (*Client, error) {
 	}
 	c.Auth = &AuthService{client: c, defaultProjectID: options.ProjectID}
 	c.Codex = &CodexService{client: c, defaultProjectID: options.ProjectID}
-	c.Decisions = &DecisionsService{client: c, defaultProjectID: options.ProjectID}
+	decisions, err := newDecisionsService(c, options)
+	if err != nil {
+		return nil, err
+	}
+	c.Decisions = decisions
 	return c, nil
 }
 
@@ -99,10 +103,7 @@ func (c *Client) doJSON(ctx context.Context, method string, path string, body an
 			cancel()
 			return &ClientError{Code: "ERR_CLIENT_HTTP_FAILED", Message: err.Error()}
 		}
-		c.tokenMu.RLock()
-		token := c.middlewareToken
-		c.tokenMu.RUnlock()
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Authorization", "Bearer "+c.token())
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json")
 		resp, err := c.httpClient.Do(req)
@@ -136,6 +137,12 @@ func (c *Client) doJSON(ctx context.Context, method string, path string, body an
 		}
 	}
 	return lastErr
+}
+
+func (c *Client) token() string {
+	c.tokenMu.RLock()
+	defer c.tokenMu.RUnlock()
+	return c.middlewareToken
 }
 
 func retryableMethod(method string) bool {

@@ -6,11 +6,13 @@ import (
 )
 
 type ClientOptions struct {
-	BaseURL         string
-	MiddlewareToken string
-	TimeoutMs       int
-	ProjectID       string
-	HTTPClient      *http.Client
+	BaseURL              string
+	MiddlewareToken      string
+	TimeoutMs            int
+	ProjectID            string
+	HTTPClient           *http.Client
+	DecisionUnixSocket   string
+	DecisionWebSocketURL string
 }
 
 type StartLoginRequest struct {

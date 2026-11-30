@@ -2,13 +2,19 @@ package client
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
+
+	"github.com/irinery/middlewareAuth/internal/decisionwire"
 )
 
 type DecisionsService struct {
 	client           *Client
 	defaultProjectID string
+	unix             *http.Client
+	ws               *decisionWSPool
 }
 
 func (s *DecisionsService) Providers(ctx context.Context, projectID, profileID string) (*DecisionProvidersResponse, error) {
@@ -65,11 +71,36 @@ func (s *DecisionsService) Evaluate(ctx context.Context, request DecisionRequest
 	if projectID == "" {
 		return nil, &ClientError{Code: "ERR_INVALID_PROJECT_ID", Message: "projectID obrigatorio"}
 	}
-	var response DecisionResponse
-	if err := s.client.doJSON(ctx, http.MethodPost, "/v1/projects/"+url.PathEscape(projectID)+"/decisions/evaluate", request, &response); err != nil {
-		return nil, err
+	if ctx == nil {
+		return nil, &ClientError{Code: "ERR_CONTEXT_CANCELLED", Message: "contexto obrigatorio"}
 	}
-	return &response, nil
+	path := "/v1/projects/" + url.PathEscape(projectID) + "/decisions"
+	payload, err := json.Marshal(request)
+	if err != nil {
+		return nil, &ClientError{Code: "ERR_CLIENT_HTTP_FAILED", Message: "falha ao serializar payload"}
+	}
+	if len(payload) > decisionwire.MaxPayload {
+		return nil, &ClientError{Code: "ERR_PAYLOAD_TOO_LARGE", Message: "payload excede limite", Status: http.StatusRequestEntityTooLarge}
+	}
+	timeout := s.client.timeout
+	if configured := s.client.httpClient.Timeout; configured > 0 {
+		timeout = min(configured, timeout)
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	var result *DecisionResponse
+	switch {
+	case s.unix != nil:
+		result, err = s.evaluateHTTP(ctx, s.unix, "http://localhost"+path+"/evaluate", payload, true)
+	case s.ws != nil:
+		result, err = s.evaluateWebSocket(ctx, path, payload)
+	default:
+		err = errDecisionUnavailable
+	}
+	if !errors.Is(err, errDecisionUnavailable) {
+		return result, err
+	}
+	return s.evaluateHTTP(ctx, s.client.httpClient, s.client.url(path+"/evaluate"), payload, false)
 }
 
 func (s *DecisionsService) projectID(requested string) string {

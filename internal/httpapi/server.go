@@ -36,6 +36,10 @@ type Handler struct {
 	client       *http.Client
 	logger       *slog.Logger
 
+	decisionSlots     chan struct{}
+	decisionWSContext context.Context
+	stopDecisionWS    context.CancelFunc
+
 	sessionMu  sync.Mutex
 	sessions   map[string]*loginSession
 	stateIndex map[string]string
@@ -78,20 +82,32 @@ func NewHandler(cfg config.Config, store auth.ProfileStore, refresher Credential
 	if client == nil {
 		client = config.NewHTTPClient(cfg.Codex)
 	}
+	decisionWSContext, stopDecisionWS := context.WithCancel(context.Background())
+	limit := cfg.Decisions.MaxInFlight
+	if limit == 0 {
+		limit = config.DefaultDecisionInFlight
+	}
 	return &Handler{
-		cfg:          cfg,
-		store:        store,
-		clientTokens: clientTokens,
-		refresher:    refresher,
-		codex:        codexSender,
-		client:       client,
-		logger:       slog.Default(),
-		sessions:     make(map[string]*loginSession),
-		stateIndex:   make(map[string]string),
+		cfg:               cfg,
+		store:             store,
+		clientTokens:      clientTokens,
+		refresher:         refresher,
+		codex:             codexSender,
+		client:            client,
+		logger:            slog.Default(),
+		decisionSlots:     make(chan struct{}, limit),
+		decisionWSContext: decisionWSContext,
+		stopDecisionWS:    stopDecisionWS,
+		sessions:          make(map[string]*loginSession),
+		stateIndex:        make(map[string]string),
 	}, nil
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.serveHTTP(w, r, false)
+}
+
+func (h *Handler) serveHTTP(w http.ResponseWriter, r *http.Request, decisionsOnly bool) {
 	start := time.Now()
 	rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 	defer func() {
@@ -104,6 +120,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		)
 	}()
 	w = rec
+	if decisionsOnly {
+		parts := splitPath(r.URL.Path)
+		if r.Method != http.MethodPost || len(parts) != 5 || parts[0] != "v1" || parts[1] != "projects" ||
+			parts[3] != "decisions" || parts[4] != "evaluate" {
+			writeError(w, security.NewError("ERR_NOT_FOUND", "rota nao encontrada", http.StatusNotFound))
+			return
+		}
+		if h.authorizeProject(w, r, parts[2]) {
+			h.handleDecisionEvaluate(w, r, parts[2])
+		}
+		return
+	}
 	if r.URL.Path == "/healthz" {
 		h.handleHealth(w, r)
 		return
@@ -118,19 +146,24 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	parts := splitPath(r.URL.Path)
 	if len(parts) >= 3 && parts[0] == "v1" && parts[1] == "projects" {
-		projectID := parts[2]
-		if !security.ValidProjectID(projectID) {
-			writeError(w, security.NewError("ERR_INVALID_PROJECT_ID", "projectId invalido", http.StatusBadRequest))
-			return
+		if h.authorizeProject(w, r, parts[2]) {
+			h.handleProjectRoute(w, r, parts[2], parts[3:])
 		}
-		if !h.authorized(r) {
-			writeError(w, security.NewError("ERR_MIDDLEWARE_UNAUTHORIZED", "credencial interna invalida", http.StatusUnauthorized))
-			return
-		}
-		h.handleProjectRoute(w, r, projectID, parts[3:])
 		return
 	}
 	writeError(w, security.NewError("ERR_NOT_FOUND", "rota nao encontrada", http.StatusNotFound))
+}
+
+func (h *Handler) authorizeProject(w http.ResponseWriter, r *http.Request, projectID string) bool {
+	if !security.ValidProjectID(projectID) {
+		writeError(w, security.NewError("ERR_INVALID_PROJECT_ID", "projectId invalido", http.StatusBadRequest))
+		return false
+	}
+	if !h.authorized(r) {
+		writeError(w, security.NewError("ERR_MIDDLEWARE_UNAUTHORIZED", "credencial interna invalida", http.StatusUnauthorized))
+		return false
+	}
+	return true
 }
 
 func (h *Handler) handleProjectRoute(w http.ResponseWriter, r *http.Request, projectID string, rest []string) {
@@ -148,6 +181,10 @@ func (h *Handler) handleProjectRoute(w http.ResponseWriter, r *http.Request, pro
 	}
 	if len(rest) == 2 && rest[0] == "decisions" && rest[1] == "status" && r.Method == http.MethodGet {
 		h.handleDecisionStatus(w, r, projectID)
+		return
+	}
+	if h.cfg.Decisions.WebSocketEnabled && len(rest) == 2 && rest[0] == "decisions" && rest[1] == "ws" && r.Method == http.MethodGet {
+		h.handleDecisionWebSocket(w, r, projectID)
 		return
 	}
 	if len(rest) == 2 && rest[0] == "decisions" && rest[1] == "evaluate" && r.Method == http.MethodPost {
@@ -380,4 +417,8 @@ type statusRecorder struct {
 func (r *statusRecorder) WriteHeader(status int) {
 	r.status = status
 	r.ResponseWriter.WriteHeader(status)
+}
+
+func (r *statusRecorder) Unwrap() http.ResponseWriter {
+	return r.ResponseWriter
 }

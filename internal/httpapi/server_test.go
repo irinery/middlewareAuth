@@ -32,7 +32,7 @@ func (fakeCodex) SendCodexResponse(ctx context.Context, credential auth.StoredOA
 	return &codex.CodexResponseStream{Events: []codex.CodexStreamEvent{{Type: "ok"}}}, nil
 }
 
-func testHandler(t *testing.T) *Handler {
+func testHandler(t testing.TB) *Handler {
 	t.Helper()
 	cfg, err := config.LoadConfig(context.Background(), map[string]string{
 		"MIDDLEWARE_STATE_DIR":    t.TempDir(),

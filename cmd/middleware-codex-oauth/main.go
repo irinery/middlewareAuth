@@ -47,10 +47,35 @@ func main() {
 		}
 	}()
 
+	var unixServer *http.Server
+	if path := cfg.Decisions.UnixSocketPath; path != "" {
+		listener, err := httpapi.ListenDecisionUnix(path)
+		if err != nil {
+			logger.Warn(ctx, "socket Unix de decisoes indisponivel", slog.String("error", err.Error()))
+		} else {
+			unixServer = config.NewHTTPServer(cfg.HTTP, handler.DecisionUnixHandler())
+			go func() {
+				if err := unixServer.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+					logger.Error(ctx, "socket Unix de decisoes falhou", slog.String("error", err.Error()))
+				}
+			}()
+		}
+	}
+
 	<-ctx.Done()
+	handler.StopDecisionWebSockets()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := server.Shutdown(shutdownCtx); err != nil {
+	if unixServer != nil {
+		defer unixServer.Close()
+	}
+	shutdownErr := make(chan error, 1)
+	if unixServer != nil {
+		go func() { shutdownErr <- unixServer.Shutdown(shutdownCtx) }()
+	} else {
+		shutdownErr <- nil
+	}
+	if err := errors.Join(server.Shutdown(shutdownCtx), <-shutdownErr); err != nil {
 		logger.Error(context.Background(), "shutdown HTTP falhou", slog.String("error", err.Error()))
 		os.Exit(1)
 	}

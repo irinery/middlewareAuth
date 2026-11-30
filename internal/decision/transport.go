@@ -17,8 +17,22 @@ import (
 const (
 	TypeSafe   = "typesafe-jev"
 	OpenRouter = "openrouter-jev"
+	OpenAI     = "openai-decisions"
 	maxBody    = 5 << 20
 )
+
+func DefaultModel(provider string) string {
+	switch provider {
+	case TypeSafe:
+		return "jev-latest"
+	case OpenRouter:
+		return "~typesafe/jev-latest"
+	case OpenAI:
+		return "gpt-6-luna"
+	default:
+		return ""
+	}
+}
 
 type Request struct {
 	Model     string         `json:"model,omitempty"`
@@ -57,6 +71,8 @@ func (t *Transport) endpoint(provider string) (string, bool) {
 		return strings.TrimRight(t.TypeSafeURL, "/"), true
 	case OpenRouter:
 		return strings.TrimRight(t.OpenRouterURL, "/"), true
+	case OpenAI:
+		return "https://api.openai.com", true
 	default:
 		return "", false
 	}
@@ -122,7 +138,7 @@ func (t *Transport) VerifyKey(ctx context.Context, provider, key string) error {
 		return security.NewError("ERR_DECISION_REQUEST_INVALID", "apiKey invalida", http.StatusBadRequest)
 	}
 	path := "/api/v1/key"
-	if provider == TypeSafe {
+	if provider == TypeSafe || provider == OpenAI {
 		path = "/v1/models"
 	}
 	raw, err := t.request(ctx, provider, key, http.MethodGet, path, nil)
@@ -142,13 +158,27 @@ func (t *Transport) VerifyKey(ctx context.Context, provider, key string) error {
 		}
 		return nil
 	}
+	if provider == OpenAI {
+		var models []json.RawMessage
+		if json.Unmarshal(parsed["data"], &models) == nil && models != nil {
+			return nil
+		}
+		return security.NewError("ERR_DECISION_RESPONSE_INVALID", "resposta de autenticacao invalida", http.StatusBadGateway)
+	}
 	if parsed["data"] == nil {
 		return security.NewError("ERR_DECISION_RESPONSE_INVALID", "resposta de autenticacao invalida", http.StatusBadGateway)
 	}
 	return nil
 }
 
-func (t *Transport) Evaluate(ctx context.Context, provider, key string, input Request) (*Response, error) {
+type PreparedRequest struct {
+	provider string
+	path     string
+	body     any
+	openAI   *openAIRequest
+}
+
+func Prepare(provider string, input Request) (*PreparedRequest, error) {
 	input.Model = strings.TrimSpace(input.Model)
 	if input.Model == "" || input.State == nil || len(input.Questions) == 0 || len(input.Questions) > 100 {
 		return nil, security.NewError("ERR_DECISION_REQUEST_INVALID", "model, state e questions obrigatorios", http.StatusBadRequest)
@@ -158,13 +188,35 @@ func (t *Transport) Evaluate(ctx context.Context, provider, key string, input Re
 			return nil, security.NewError("ERR_DECISION_REQUEST_INVALID", "question invalida", http.StatusBadRequest)
 		}
 	}
+	if provider == OpenAI {
+		body, err := prepareOpenAI(input)
+		if err != nil {
+			return nil, err
+		}
+		return &PreparedRequest{provider: provider, path: "/v1/decisions", body: body, openAI: body}, nil
+	}
 	path := "/api/alpha/decisions"
 	if provider == TypeSafe {
 		path = "/v1/systemone"
 	}
-	raw, err := t.request(ctx, provider, key, http.MethodPost, path, input)
+	return &PreparedRequest{provider: provider, path: path, body: input}, nil
+}
+
+func (t *Transport) Evaluate(ctx context.Context, provider, key string, input Request) (*Response, error) {
+	prepared, err := Prepare(provider, input)
 	if err != nil {
 		return nil, err
+	}
+	return t.EvaluatePrepared(ctx, key, prepared)
+}
+
+func (t *Transport) EvaluatePrepared(ctx context.Context, key string, input *PreparedRequest) (*Response, error) {
+	raw, err := t.request(ctx, input.provider, key, http.MethodPost, input.path, input.body)
+	if err != nil {
+		return nil, err
+	}
+	if input.openAI != nil {
+		return input.openAI.normalizeResponse(raw)
 	}
 	var upstream struct {
 		ID      string          `json:"id"`

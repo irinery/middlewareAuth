@@ -24,8 +24,10 @@ type Config struct {
 	StateDir    string
 	OAuth       OAuthConfig
 	Codex       CodexConfig
-	HTTP        HTTPConfig
-	Security    SecurityConfig
+
+	HTTP      HTTPConfig
+	Decisions DecisionsConfig
+	Security  SecurityConfig
 }
 
 type OAuthConfig struct {
@@ -58,6 +60,19 @@ type HTTPConfig struct {
 	WriteTimeoutMs      int
 	IdleTimeoutMs       int
 	MaxBodyBytes        int64
+}
+
+const (
+	DefaultDecisionInFlight              = 32
+	DefaultDecisionInFlightPerConnection = 8
+)
+
+type DecisionsConfig struct {
+	UnixSocketPath           string
+	WebSocketEnabled         bool
+	TrustLoopbackProxy       bool
+	MaxInFlight              int
+	MaxInFlightPerConnection int
 }
 
 type SecurityConfig struct {
@@ -116,6 +131,13 @@ func LoadConfig(ctx context.Context, env map[string]string) (*Config, error) {
 			IdleTimeoutMs:       getInt(env, "HTTP_IDLE_TIMEOUT_MS", 120000),
 			MaxBodyBytes:        int64(getInt(env, "HTTP_MAX_BODY_BYTES", 2097152)),
 		},
+		Decisions: DecisionsConfig{
+			UnixSocketPath:           get(env, "DECISIONS_UNIX_SOCKET", ""),
+			WebSocketEnabled:         getBool(env, "DECISIONS_WEBSOCKET_ENABLED", false),
+			TrustLoopbackProxy:       getBool(env, "DECISIONS_TRUST_LOOPBACK_PROXY", false),
+			MaxInFlight:              getInt(env, "DECISIONS_MAX_IN_FLIGHT", DefaultDecisionInFlight),
+			MaxInFlightPerConnection: getInt(env, "DECISIONS_MAX_IN_FLIGHT_PER_CONNECTION", DefaultDecisionInFlightPerConnection),
+		},
 		Security: SecurityConfig{
 			EncryptTokensAtRest:  getBool(env, "MIDDLEWARE_ENCRYPT_TOKENS_AT_REST", true),
 			RedactLogs:           getBool(env, "MIDDLEWARE_REDACT_LOGS", true),
@@ -165,6 +187,12 @@ func (cfg *Config) validate(ctx context.Context) error {
 	}
 	if err := validateRuntimeLimits(cfg); err != nil {
 		return err
+	}
+	if cfg.Decisions.MaxInFlight < 1 || cfg.Decisions.MaxInFlightPerConnection < 1 {
+		return security.NewError("ERR_DECISION_CONFIG_INVALID", "limites de concorrencia de decisoes precisam ser positivos", http.StatusBadRequest)
+	}
+	if cfg.Decisions.UnixSocketPath != "" && (!filepath.IsAbs(cfg.Decisions.UnixSocketPath) || filepath.Clean(cfg.Decisions.UnixSocketPath) != cfg.Decisions.UnixSocketPath) {
+		return security.NewError("ERR_DECISION_CONFIG_INVALID", "DECISIONS_UNIX_SOCKET precisa ser um caminho absoluto e normalizado", http.StatusBadRequest)
 	}
 	if cfg.HTTP.BindAddr == "" {
 		cfg.HTTP.BindAddr = "127.0.0.1"

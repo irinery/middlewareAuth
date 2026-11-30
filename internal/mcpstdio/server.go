@@ -1058,9 +1058,9 @@ func toolDefinitions() []map[string]any {
 		{
 			"name":        "decision_login",
 			"title":       "Decision Provider Login",
-			"description": "Valida e salva criptografada uma API key para TypeSafe Jev ou OpenRouter Jev.",
+			"description": "Valida e salva criptografada uma API key para o provider de decisao.",
 			"inputSchema": objectSchema(map[string]any{
-				"providerId": map[string]any{"type": "string", "enum": []string{"typesafe-jev", "openrouter-jev"}},
+				"providerId": map[string]any{"type": "string", "enum": []string{"typesafe-jev", "openrouter-jev", "openai-decisions"}},
 				"projectId":  map[string]any{"type": "string"},
 				"profileId":  map[string]any{"type": "string", "default": "default"},
 				"apiKey":     map[string]any{"type": "string", "format": "password"},
@@ -1071,7 +1071,7 @@ func toolDefinitions() []map[string]any {
 			"title":       "Decision Provider Status",
 			"description": "Consulta o estado da credencial de um provider de decisao.",
 			"inputSchema": objectSchema(map[string]any{
-				"providerId": map[string]any{"type": "string", "enum": []string{"typesafe-jev", "openrouter-jev"}},
+				"providerId": map[string]any{"type": "string", "enum": []string{"typesafe-jev", "openrouter-jev", "openai-decisions"}},
 				"projectId":  map[string]any{"type": "string"},
 				"profileId":  map[string]any{"type": "string", "default": "default"},
 			}, []string{"providerId", "projectId"}),
@@ -1081,10 +1081,10 @@ func toolDefinitions() []map[string]any {
 			"title":       "Decision Evaluate",
 			"description": "Executa perguntas tipadas em state e retorna answers/probabilidades do modelo de decisao.",
 			"inputSchema": objectSchema(map[string]any{
-				"providerId": map[string]any{"type": "string", "enum": []string{"typesafe-jev", "openrouter-jev"}},
+				"providerId": map[string]any{"type": "string", "enum": []string{"typesafe-jev", "openrouter-jev", "openai-decisions"}},
 				"projectId":  map[string]any{"type": "string"},
 				"profileId":  map[string]any{"type": "string", "default": "default"},
-				"model":      map[string]any{"type": "string", "description": "Default: jev-latest ou ~typesafe/jev-latest conforme o provider."},
+				"model":      map[string]any{"type": "string", "description": "Modelo opcional. Consulte o default em decision_providers."},
 				"state":      map[string]any{"description": "Estado compartilhado pelas perguntas; texto, objeto ou array."},
 				"questions":  map[string]any{"type": "object", "description": "Mapa de id para perguntas tipadas noul, choice ou score.", "additionalProperties": true},
 			}, []string{"providerId", "projectId", "state", "questions"}),

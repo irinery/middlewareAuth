@@ -1,11 +1,13 @@
 package httpapi
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
 	"github.com/irinery/middlewareAuth/internal/auth"
 	"github.com/irinery/middlewareAuth/internal/decision"
+	"github.com/irinery/middlewareAuth/internal/decisionwire"
 	"github.com/irinery/middlewareAuth/internal/security"
 )
 
@@ -61,8 +63,9 @@ func (h *Handler) handleDecisionProviders(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, decisionProvidersResponse{
 		ContractVersion: "middlewareauth.decisions.v1",
 		Providers: []decisionProvider{
-			{ID: decision.TypeSafe, Title: "TypeSafe Jev", Auth: decisionAPIKeyAuth("TypeSafe API key"), DefaultModel: "jev-latest"},
-			{ID: decision.OpenRouter, Title: "OpenRouter Jev", Auth: decisionAPIKeyAuth("OpenRouter API key"), DefaultModel: "~typesafe/jev-latest"},
+			{ID: decision.TypeSafe, Title: "TypeSafe Jev", Auth: decisionAPIKeyAuth("TypeSafe API key"), DefaultModel: decision.DefaultModel(decision.TypeSafe)},
+			{ID: decision.OpenRouter, Title: "OpenRouter Jev", Auth: decisionAPIKeyAuth("OpenRouter API key"), DefaultModel: decision.DefaultModel(decision.OpenRouter)},
+			{ID: decision.OpenAI, Title: "OpenAI Decisions", Auth: decisionAPIKeyAuth("OpenAI API key"), DefaultModel: decision.DefaultModel(decision.OpenAI)},
 		},
 	})
 }
@@ -115,40 +118,100 @@ func (h *Handler) handleDecisionStatus(w http.ResponseWriter, r *http.Request, p
 
 func (h *Handler) handleDecisionEvaluate(w http.ResponseWriter, r *http.Request, projectID string) {
 	var input decisionEvaluateRequest
-	if err := readJSON(w, r, 1<<20, &input); err != nil {
+	if err := readJSON(w, r, h.decisionMaxPayload(), &input); err != nil {
 		writeError(w, err)
 		return
 	}
+	evaluation, err := prepareDecision(input)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if !h.admitDecision() {
+		writeError(w, decisionCapacityError())
+		return
+	}
+	response, err := h.runDecision(r.Context(), projectID, evaluation)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (h *Handler) decisionMaxPayload() int64 {
+	if limit := h.cfg.HTTP.MaxBodyBytes; limit > 0 {
+		return min(limit, decisionwire.MaxPayload)
+	}
+	return decisionwire.MaxPayload
+}
+
+type preparedDecision struct {
+	providerID string
+	profileID  string
+	request    *decision.PreparedRequest
+}
+
+func prepareDecision(input decisionEvaluateRequest) (preparedDecision, error) {
 	providerID, profileID, err := normalizeDecisionIdentity(input.ProviderID, input.ProfileID)
 	if err != nil {
-		writeError(w, err)
-		return
+		return preparedDecision{}, err
 	}
 	if strings.TrimSpace(input.Model) == "" {
-		if providerID == decision.TypeSafe {
-			input.Model = "jev-latest"
-		} else {
-			input.Model = "~typesafe/jev-latest"
-		}
+		input.Model = decision.DefaultModel(providerID)
 	}
-	credential, err := h.store.LoadProviderCredential(r.Context(), providerID, projectID, profileID)
+	request, err := decision.Prepare(providerID, input.Request)
 	if err != nil {
-		writeError(w, normalizeDecisionError(err))
-		return
+		return preparedDecision{}, normalizeDecisionError(err)
 	}
-	response, err := decision.NewTransport(h.client).Evaluate(r.Context(), providerID, credential.Access, input.Request)
+	return preparedDecision{providerID: providerID, profileID: profileID, request: request}, nil
+}
+
+func (h *Handler) runDecision(ctx context.Context, projectID string, evaluation preparedDecision) (*decision.Response, error) {
+	defer h.releaseDecision()
+	if err := ctx.Err(); err != nil {
+		return nil, decisionContextError(err)
+	}
+	credential, err := h.store.LoadProviderCredential(ctx, evaluation.providerID, projectID, evaluation.profileID)
 	if err != nil {
-		writeError(w, normalizeDecisionError(err))
-		return
+		return nil, normalizeDecisionError(err)
 	}
-	response.ProviderID, response.ProjectID, response.ProfileID = providerID, projectID, profileID
-	writeJSON(w, http.StatusOK, response)
+	response, err := decision.NewTransport(h.client).EvaluatePrepared(ctx, credential.Access, evaluation.request)
+	if err != nil {
+		return nil, normalizeDecisionError(err)
+	}
+	response.ProviderID, response.ProjectID, response.ProfileID = evaluation.providerID, projectID, evaluation.profileID
+	return response, nil
+}
+
+func decisionContextError(err error) error {
+	if err == context.DeadlineExceeded {
+		return security.NewError("ERR_DECISION_PROVIDER_UNAVAILABLE", "prazo da avaliacao excedido", http.StatusGatewayTimeout)
+	}
+	return security.NewError("ERR_CONTEXT_CANCELLED", "avaliacao cancelada", http.StatusRequestTimeout)
+}
+
+func (h *Handler) admitDecision() bool {
+	select {
+	case h.decisionSlots <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (h *Handler) releaseDecision() {
+	<-h.decisionSlots
+}
+
+func decisionCapacityError() *security.AppError {
+	return security.NewError("ERR_DECISION_CAPACITY_EXHAUSTED", "capacidade de avaliacoes ocupada", http.StatusTooManyRequests)
 }
 
 func normalizeDecisionIdentity(providerID, profileID string) (string, string, error) {
 	providerID = strings.ToLower(strings.TrimSpace(providerID))
 	profileID = security.NormalizeProfileID(strings.TrimSpace(profileID))
-	if providerID != decision.TypeSafe && providerID != decision.OpenRouter {
+	if decision.DefaultModel(providerID) == "" {
 		return "", "", security.NewError("ERR_DECISION_PROVIDER_UNKNOWN", "provider de decisao desconhecido", http.StatusBadRequest)
 	}
 	if !security.ValidProfileID(profileID) {
