@@ -24,7 +24,7 @@ type decisionWSSession struct {
 	mu      sync.Mutex
 	pending map[string]context.CancelFunc
 	limit   int
-	writers chan struct{}
+	active  int
 }
 
 func (h *Handler) StopDecisionWebSockets() {
@@ -68,7 +68,6 @@ func (h *Handler) handleDecisionWebSocket(w http.ResponseWriter, r *http.Request
 	session := &decisionWSSession{
 		conn: conn, ctx: ctx, stop: stop, limit: limit,
 		pending: make(map[string]context.CancelFunc),
-		writers: make(chan struct{}, limit),
 	}
 	timeout := time.Duration(h.cfg.Codex.RequestTimeoutMs) * time.Millisecond
 	if timeout <= 0 {
@@ -135,7 +134,9 @@ func (s *decisionWSSession) start(h *Handler, projectID string, req decisionwire
 		return
 	}
 	s.mu.Lock()
-	if len(s.pending) >= s.limit || !h.admitDecision() {
+	// Keep completed requests reserved until their responses are written,
+	// with a separate bounded allowance for pending writes.
+	if s.active >= s.limit || len(s.pending)-s.limit >= s.limit || !h.admitDecision() {
 		s.mu.Unlock()
 		s.reply(req.RequestID, nil, decisionCapacityError())
 		return
@@ -145,30 +146,28 @@ func (s *decisionWSSession) start(h *Handler, projectID string, req decisionwire
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, timeout)
 	s.pending[req.RequestID] = cancel
+	s.active++
 	s.mu.Unlock()
 
 	go func() {
 		defer cancel()
 		result, err := h.runDecision(ctx, projectID, evaluation)
 		s.mu.Lock()
+		s.active--
+		s.pending[req.RequestID] = nil
+		s.mu.Unlock()
+		s.reply(req.RequestID, result, err)
+		s.mu.Lock()
 		delete(s.pending, req.RequestID)
 		s.mu.Unlock()
-		// Bound simultaneous writes without holding an evaluation slot.
-		select {
-		case s.writers <- struct{}{}:
-			defer func() { <-s.writers }()
-			s.reply(req.RequestID, result, err)
-		case <-s.ctx.Done():
-		default:
-			s.stop()
-		}
 	}()
 }
 
 func (s *decisionWSSession) hasPending(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.pending[id] != nil
+	_, exists := s.pending[id]
+	return exists
 }
 
 func (s *decisionWSSession) cancel(id string) {

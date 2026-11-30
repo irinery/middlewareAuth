@@ -14,6 +14,8 @@ import (
 	"github.com/irinery/middlewareAuth/pkg/client"
 )
 
+const benchmarkNoFallback = "http://127.0.0.1:0"
+
 func BenchmarkDecisionTransport(b *testing.B) {
 	h := decisionHandlerWithStub(b, nil)
 	httpServer := httptest.NewServer(h)
@@ -29,13 +31,13 @@ func BenchmarkDecisionTransport(b *testing.B) {
 		{name: "HTTP_TCP", base: httpServer.URL, options: func(o *client.ClientOptions) {
 			o.HTTPClient = warmBenchmarkClient(http.DefaultClient)
 		}},
-		{name: "HTTP_Unix", base: httpServer.URL, options: func(o *client.ClientOptions) {
+		{name: "HTTP_Unix", base: benchmarkNoFallback, options: func(o *client.ClientOptions) {
 			o.DecisionUnixSocket = socket
 		}},
 		{name: "HTTPS_TCP", base: tlsServer.URL, options: func(o *client.ClientOptions) {
 			o.HTTPClient = warmBenchmarkClient(tlsServer.Client())
 		}},
-		{name: "WSS", base: tlsServer.URL, options: func(o *client.ClientOptions) {
+		{name: "WSS", base: benchmarkNoFallback, options: func(o *client.ClientOptions) {
 			o.HTTPClient = warmBenchmarkClient(tlsServer.Client())
 			o.DecisionWebSocketURL = "wss" + strings.TrimPrefix(tlsServer.URL, "https")
 		}},
@@ -58,6 +60,7 @@ func warmBenchmarkClient(base *http.Client) *http.Client {
 	}
 	configured := transport.(*http.Transport).Clone()
 	configured.MaxIdleConnsPerHost = 8
+	configured.Proxy = nil
 	return &http.Client{Transport: configured}
 }
 

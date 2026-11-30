@@ -105,12 +105,17 @@ func (s *DecisionsService) evaluateHTTP(ctx context.Context, transport *http.Cli
 	}
 	var result DecisionResponse
 	if err := decodeResponse(resp, &result); err != nil {
-		if ce, ok := err.(*ClientError); ok && ce.Code == "ERR_CLIENT_HTTP_FAILED" && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		if ce, ok := err.(*ClientError); ok && ce.Code == "ERR_CLIENT_HTTP_FAILED" && decisionHTTPOutcomeUnknown(resp.StatusCode) {
 			return nil, decisionOutcomeUnknown()
 		}
 		return nil, err
 	}
 	return &result, nil
+}
+
+func decisionHTTPOutcomeUnknown(status int) bool {
+	return status >= 200 && status < 300 || status == http.StatusBadGateway ||
+		status == http.StatusServiceUnavailable || status == http.StatusGatewayTimeout
 }
 
 func decisionDialUnavailable(err error) bool {

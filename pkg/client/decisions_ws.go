@@ -20,10 +20,11 @@ type decisionWSPool struct {
 }
 
 type decisionWSEntry struct {
-	token string
-	ready chan struct{}
-	conn  *decisionWSClient
-	err   error
+	token         string
+	ready         chan struct{}
+	conn          *decisionWSClient
+	err           error
+	dialCancelled bool
 }
 
 type decisionWSClient struct {
@@ -111,25 +112,33 @@ func decodeDecisionWS(message decisionwire.Response[DecisionResponse]) (*Decisio
 }
 
 func (p *decisionWSPool) connection(ctx context.Context, path string, client *Client) (*decisionWSClient, error) {
-	token := client.token()
-	p.mu.Lock()
-	existing := p.entries[path]
-	if existing != nil && existing.token == token {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, decisionContextCancelled(err)
+		}
+		token := client.token()
+		p.mu.Lock()
+		existing := p.entries[path]
+		if existing == nil || existing.token != token {
+			entry := &decisionWSEntry{token: token, ready: make(chan struct{})}
+			p.entries[path] = entry
+			p.mu.Unlock()
+			return p.connect(ctx, path, client, entry, existing)
+		}
 		p.mu.Unlock()
 		select {
 		case <-existing.ready:
-			if existing.err != nil && ctx.Err() != nil {
-				return nil, decisionContextCancelled(ctx.Err())
+			if existing.dialCancelled {
+				continue
 			}
 			return existing.conn, existing.err
 		case <-ctx.Done():
 			return nil, decisionContextCancelled(ctx.Err())
 		}
 	}
-	entry := &decisionWSEntry{token: token, ready: make(chan struct{})}
-	p.entries[path] = entry
-	p.mu.Unlock()
+}
 
+func (p *decisionWSPool) connect(ctx context.Context, path string, client *Client, entry, existing *decisionWSEntry) (*decisionWSClient, error) {
 	if existing != nil {
 		select {
 		case <-existing.ready:
@@ -141,11 +150,12 @@ func (p *decisionWSPool) connection(ctx context.Context, path string, client *Cl
 		}
 	}
 
-	conn, err := dialDecisionWebSocket(ctx, p.baseURL+path+"/ws", token, client.httpClient)
+	conn, err := dialDecisionWebSocket(ctx, p.baseURL+path+"/ws", entry.token, client.httpClient)
 	p.mu.Lock()
 	switch {
 	case err != nil:
 		entry.err = err
+		entry.dialCancelled = ctx.Err() != nil
 		if p.entries[path] == entry {
 			delete(p.entries, path)
 		}
@@ -196,6 +206,9 @@ func dialDecisionWebSocket(ctx context.Context, address, token string, client *h
 	})
 	if err != nil {
 		if ctx.Err() != nil {
+			if resp != nil && resp.Body != nil {
+				_ = resp.Body.Close()
+			}
 			return nil, decisionContextCancelled(ctx.Err())
 		}
 		if resp != nil {

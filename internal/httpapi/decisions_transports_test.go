@@ -367,3 +367,63 @@ func TestDecisionWebSocketThroughLoopbackTLSProxy(t *testing.T) {
 		t.Fatalf("origem fora do loopback: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestDecisionDefaultCapacityIsSharedAcrossTransports(t *testing.T) {
+	entered := make(chan struct{}, 32)
+	release := make(chan struct{})
+	h := decisionHandlerWithStub(t, func(r *http.Request, _ string) error {
+		entered <- struct{}{}
+		select {
+		case <-release:
+			return nil
+		case <-r.Context().Done():
+			return r.Context().Err()
+		}
+	})
+	tls := httptest.NewTLSServer(h)
+	t.Cleanup(tls.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	tcp := fixtureClient(t, tls.URL, func(o *client.ClientOptions) { o.HTTPClient = tls.Client() })
+	ws := fixtureClient(t, benchmarkNoFallback, func(o *client.ClientOptions) {
+		o.HTTPClient = tls.Client()
+		o.DecisionWebSocketURL = "wss" + strings.TrimPrefix(tls.URL, "https")
+	})
+	unix := fixtureClient(t, benchmarkNoFallback, func(o *client.ClientOptions) {
+		o.DecisionUnixSocket = fixtureUnixServer(t, h.DecisionUnixHandler())
+	})
+	done := make(chan error, 32)
+	start := func(sdk *client.Client, n int) {
+		t.Helper()
+		for i := 0; i < n; i++ {
+			go func() {
+				_, err := sdk.Decisions.Evaluate(ctx, fixtureRequest("em andamento"))
+				done <- err
+			}()
+		}
+		for i := 0; i < n; i++ {
+			select {
+			case <-entered:
+			case err := <-done:
+				t.Fatalf("avaliação terminou antes de liberar a vaga: %v", err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		}
+	}
+	start(ws, 8)
+	_, err := ws.Decisions.Evaluate(ctx, fixtureRequest("excede a sessão"))
+	assertDecisionError(t, err, "ERR_DECISION_CAPACITY_EXHAUSTED", 429)
+	start(tcp, 12)
+	start(unix, 12)
+	for _, sdk := range []*client.Client{tcp, unix} {
+		_, err := sdk.Decisions.Evaluate(ctx, fixtureRequest("excede limite global"))
+		assertDecisionError(t, err, "ERR_DECISION_CAPACITY_EXHAUSTED", 429)
+	}
+	close(release)
+	for i := 0; i < 32; i++ {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
