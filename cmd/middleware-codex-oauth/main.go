@@ -40,7 +40,19 @@ func main() {
 	}
 	server := config.NewHTTPServer(cfg.HTTP, handler)
 	var listener net.Listener
-	if inheritedFD, present := os.LookupEnv("MIDDLEWARE_INHERITED_LISTENER_FD"); present {
+	connectedFD, connected := os.LookupEnv("MIDDLEWARE_INHERITED_CONNECTION_FD")
+	inheritedFD, inherited := os.LookupEnv("MIDDLEWARE_INHERITED_LISTENER_FD")
+	if connected && inherited {
+		logger.Error(ctx, "configuracao de transporte conflitante")
+		os.Exit(1)
+	}
+	if connected {
+		listener, err = inheritedConnection(connectedFD)
+		if err != nil {
+			logger.Error(ctx, "conexao herdada invalida")
+			os.Exit(1)
+		}
+	} else if inherited {
 		listener, err = inheritedListener(inheritedFD, cfg.HTTP)
 		if err != nil {
 			logger.Error(ctx, "listener herdado invalido", slog.String("error", err.Error()))

@@ -151,3 +151,7 @@ Check anti-segredo:
 ```sh
 sh ./scripts/check-no-secrets.sh
 ```
+
+Um supervisor pode iniciar uma instância dedicada com `MIDDLEWARE_INHERITED_CONNECTION_FD=3`, passando no FD indicado uma extremidade de um socket Unix stream já conectado. O processo atende somente essa conexão; não abre listener TCP nesse modo. A opção é incompatível com `MIDDLEWARE_INHERITED_LISTENER_FD` e qualquer FD inválido, desconectado ou de outro tipo encerra o boot sem fallback. Disponível em Linux e macOS; outras plataformas recusam a opção. O supervisor deve criar o par privado, controlar os descritores e confiar no executável e nos processos que recebem o FD. O descritor não comprova identidade se for repassado a terceiros. Não há reconexão: uma nova conexão exige nova instância. `GET /healthz` não precisa de credencial e não valida autenticação nem readiness completa. O modo não altera o provisionamento normal de segredos ou tokens.
+
+`go test -race ./cmd/middleware-codex-oauth` compila e executa o comando real com socketpair e configuração de teste, verificando `/healthz` e uma rota protegida com credencial pública de fixture enviada apenas no socket. O diretório temporário de build/estado desse teste é mantido.
