@@ -22,7 +22,7 @@ func TestInheritedConnectionValidation(t *testing.T) {
 		}
 	}
 	for _, typ := range []int{syscall.SOCK_DGRAM, syscall.SOCK_STREAM} {
-		fds, err := syscall.Socketpair(syscall.AF_UNIX, typ, 0)
+		fds, err := privateSocketpair(typ)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -56,7 +56,7 @@ func TestInheritedConnectionValidation(t *testing.T) {
 }
 
 func TestMiddlewarePrivateConnection(t *testing.T) {
-	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	fds, err := privateSocketpair(syscall.SOCK_STREAM)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,9 +73,13 @@ func TestMiddlewarePrivateConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(exe, "-test.run=^TestMiddlewareChild$")
-	cmd.Dir = t.TempDir()
+	dir, err := os.MkdirTemp("", "middleware-private-child-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Dir = dir
 	cmd.ExtraFiles = []*os.File{child}
-	cmd.Env = []string{"NH_TEST_CHILD=1", "MIDDLEWARE_INHERITED_CONNECTION_FD=3", "MIDDLEWARE_STATE_DIR=" + t.TempDir(), "MIDDLEWARE_SECRET_KEY=fixture-encryption-key-32-characters-long", "MIDDLEWARE_CLIENT_TOKEN=fixture-client-token-32-characters-long", "MIDDLEWARE_REDACT_LOGS=true"}
+	cmd.Env = []string{"NH_TEST_CHILD=1", "MIDDLEWARE_INHERITED_CONNECTION_FD=3", "MIDDLEWARE_STATE_DIR=" + dir + "/state", "MIDDLEWARE_SECRET_KEY=fixture-encryption-key-32-characters-long", "MIDDLEWARE_CLIENT_TOKEN=fixture-client-token-32-characters-long", "MIDDLEWARE_REDACT_LOGS=true"}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +106,7 @@ func TestPrivateConnectionRealCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := dir + "/middleware"
-	build := exec.Command("go", "build", "-o", bin, ".")
+	build := exec.Command("go", "build", "-work", "-o", bin, ".")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, output)
 	}
@@ -111,7 +115,7 @@ func TestPrivateConnectionRealCommand(t *testing.T) {
 		{"/v1/projects/test/llm/providers", "Bearer dev-middleware-token-for-tests-only"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
-			fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+			fds, err := privateSocketpair(syscall.SOCK_STREAM)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -131,7 +135,13 @@ func TestPrivateConnectionRealCommand(t *testing.T) {
 				t.Fatal(err)
 			}
 			child.Close()
-			defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+			waited := false
+			defer func() {
+				if !waited {
+					_ = cmd.Process.Kill()
+					_ = cmd.Wait()
+				}
+			}()
 			if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 				t.Fatal(err)
 			}
@@ -154,6 +164,33 @@ func TestPrivateConnectionRealCommand(t *testing.T) {
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("status %d", resp.StatusCode)
 			}
+			_ = resp.Body.Close()
+			_ = conn.Close()
+			_ = parent.Close()
+			done := make(chan error, 1)
+			waited = true
+			go func() { done <- cmd.Wait() }()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("process did not exit cleanly: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				_ = cmd.Process.Kill()
+				<-done
+				t.Fatal("process did not exit after the connection closed")
+			}
 		})
 	}
+}
+
+func privateSocketpair(typ int) ([2]int, error) {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	fds, err := syscall.Socketpair(syscall.AF_UNIX, typ, 0)
+	if err == nil {
+		syscall.CloseOnExec(fds[0])
+		syscall.CloseOnExec(fds[1])
+	}
+	return fds, err
 }

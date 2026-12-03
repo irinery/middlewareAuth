@@ -68,6 +68,10 @@ func main() {
 		} else {
 			err = server.Serve(listener)
 		}
+		if connected && errors.Is(err, net.ErrClosed) {
+			stop()
+			return
+		}
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error(ctx, "servidor HTTP falhou", slog.String("error", err.Error()))
 			stop()
