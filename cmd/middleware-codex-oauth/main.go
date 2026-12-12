@@ -22,7 +22,12 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	cfg, err := config.LoadConfig(ctx, config.EnvironMap())
+	env := config.EnvironMap()
+	if err := loadPrivateClientToken(env); err != nil {
+		slog.Error("credencial privada herdada invalida")
+		os.Exit(1)
+	}
+	cfg, err := config.LoadConfig(ctx, env)
 	if err != nil {
 		slog.Error("falha ao carregar config", "error", err)
 		os.Exit(1)
