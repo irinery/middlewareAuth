@@ -23,6 +23,8 @@ Para expor fora do localhost, configure `HTTP_BIND_ADDR` e `MIDDLEWARE_ALLOW_NON
 
 `MIDDLEWARE_SECRET_KEY` e `MIDDLEWARE_CLIENT_TOKEN` precisam ter pelo menos 32 caracteres. O callback OAuth usa obrigatoriamente a mesma `HTTP_PORT`: existe somente um listener HTTP. A redacao de logs e obrigatoria; `MIDDLEWARE_REDACT_LOGS=false` impede o boot.
 
+Um processo supervisor local pode abrir o socket antes de iniciar o middleware e passá-lo como descritor herdado em `MIDDLEWARE_INHERITED_LISTENER_FD`. O descritor deve ser pelo menos 3 e apontar para um listener TCP loopback que corresponda a `HTTP_BIND_ADDR` e `HTTP_PORT`. Um descritor inválido impede a inicialização; sem essa variável o middleware abre seu próprio listener normalmente. Essa opção também permite testes entre processos sem reservar e soltar uma porta entre a escolha e o bind.
+
 Para trocar o token de acesso de todos os clientes sem reiniciar o servico,
 use [a operacao de rotacao](./CLIENT_TOKEN_ROTATION.md). Depois da primeira
 troca, o hash persistido no state dir prevalece sobre o token inicial do ambiente.
@@ -149,3 +151,7 @@ Check anti-segredo:
 ```sh
 sh ./scripts/check-no-secrets.sh
 ```
+
+Um supervisor pode iniciar uma instância dedicada com `MIDDLEWARE_INHERITED_CONNECTION_FD=3`, passando no FD indicado uma extremidade de um socket Unix stream já conectado. O processo atende somente essa conexão; não abre listener TCP nesse modo. A opção é incompatível com `MIDDLEWARE_INHERITED_LISTENER_FD` e qualquer FD inválido, desconectado ou de outro tipo encerra o boot sem fallback. Disponível em Linux e macOS; outras plataformas recusam a opção. O supervisor deve criar o par privado, controlar os descritores e confiar no executável e nos processos que recebem o FD. O descritor não comprova identidade se for repassado a terceiros. Não há reconexão: uma nova conexão exige nova instância. `GET /healthz` não precisa de credencial e não valida autenticação nem readiness completa. O modo não altera o provisionamento normal de segredos ou tokens.
+
+`go test -work -race ./cmd/middleware-codex-oauth -run '^(TestInheritedConnectionValidation|TestMiddlewarePrivateConnection|TestPrivateConnectionRealCommand)$'` compila e executa o comando real com socketpair e configuração de teste, verificando `/healthz` e uma rota protegida com credencial pública de fixture enviada apenas no socket. O diretório temporário de build/estado desse teste é mantido. O processo termina normalmente após o fechamento da conexão; o teste verifica a saída limpa.
