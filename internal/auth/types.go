@@ -10,6 +10,9 @@ type StoredOAuthCredential struct {
 	ChatGPTPlanType string `json:"chatgptPlanType,omitempty"`
 	BaseURL         string `json:"baseUrl,omitempty"`
 	WorkspaceID     string `json:"workspaceId,omitempty"`
+	OAuthClientID   string `json:"oauthClientId,omitempty"`
+	IDToken         string `json:"idToken,omitempty"`
+	Scopes          string `json:"scopes,omitempty"`
 }
 
 type AuthProfileSaveResult struct {

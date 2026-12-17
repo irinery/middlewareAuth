@@ -13,6 +13,7 @@ import (
 	"github.com/irinery/middlewareAuth/internal/config"
 	"github.com/irinery/middlewareAuth/internal/oauth"
 	"github.com/irinery/middlewareAuth/internal/security"
+	"github.com/irinery/middlewareAuth/internal/siwc"
 )
 
 type CredentialRefresher interface {
@@ -35,6 +36,8 @@ type Handler struct {
 	codex        CodexSender
 	client       *http.Client
 	logger       *slog.Logger
+	chatPlan     *siwc.Session
+	chatModels   chatPlanCatalog
 
 	sessionMu  sync.Mutex
 	sessions   map[string]*loginSession
@@ -86,6 +89,7 @@ func NewHandler(cfg config.Config, store auth.ProfileStore, refresher Credential
 		codex:        codexSender,
 		client:       client,
 		logger:       slog.Default(),
+		chatPlan:     siwc.New(store, client, cfg.StateDir, cfg.HTTP.Port),
 		sessions:     make(map[string]*loginSession),
 		stateIndex:   make(map[string]string),
 	}, nil
@@ -104,6 +108,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		)
 	}()
 	w = rec
+	if r.URL.Path == siwc.CallbackPath {
+		h.handleChatPlanCallback(w, r)
+		return
+	}
+	if r.URL.Path == "/v1/compat/openai/models" || r.URL.Path == "/v1/compat/openai/chat/completions" ||
+		r.URL.Path == "/v1/compat/openai/authorize" {
+		h.handleChatCompat(w, r)
+		return
+	}
 	if r.URL.Path == "/healthz" {
 		h.handleHealth(w, r)
 		return

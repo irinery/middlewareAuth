@@ -24,8 +24,18 @@ type Config struct {
 	StateDir    string
 	OAuth       OAuthConfig
 	Codex       CodexConfig
+	ChatCompat  ChatCompatConfig
 	HTTP        HTTPConfig
 	Security    SecurityConfig
+}
+
+type ChatCompatConfig struct {
+	ClientToken string
+	Model       string
+}
+
+func (cfg ChatCompatConfig) Enabled() bool {
+	return cfg.ClientToken != "" && cfg.Model != ""
 }
 
 type OAuthConfig struct {
@@ -87,6 +97,10 @@ func LoadConfig(ctx context.Context, env map[string]string) (*Config, error) {
 	cfg := &Config{
 		Environment: get(env, "NODE_ENV", "development"),
 		StateDir:    get(env, "MIDDLEWARE_STATE_DIR", ".middleware-state"),
+		ChatCompat: ChatCompatConfig{
+			ClientToken: strings.TrimSpace(get(env, "MIDDLEWARE_CHAT_CLIENT_TOKEN", "")),
+			Model:       strings.TrimSpace(get(env, "MIDDLEWARE_CHAT_OPENAI_MODEL", "gpt-6-luna")),
+		},
 		OAuth: OAuthConfig{
 			ClientID:      get(env, "OPENAI_OAUTH_CLIENT_ID", DefaultClientID),
 			AuthBaseURL:   get(env, "OPENAI_AUTH_BASE_URL", "https://auth.openai.com"),
@@ -153,6 +167,11 @@ func (cfg *Config) validate(ctx context.Context) error {
 	}
 	if len(cfg.Security.MiddlewareToken) > 2048 {
 		return security.NewError("ERR_CLIENT_TOKEN_REQUIRED", "MIDDLEWARE_CLIENT_TOKEN excede 2048 caracteres", http.StatusBadRequest)
+	}
+	if cfg.ChatCompat.Enabled() && (len(cfg.ChatCompat.ClientToken) < 32 ||
+		len(cfg.ChatCompat.ClientToken) > 2048 || strings.ContainsAny(cfg.ChatCompat.ClientToken, " \t\r\n") ||
+		cfg.ChatCompat.ClientToken == cfg.Security.MiddlewareToken) {
+		return security.NewError("ERR_CHAT_COMPAT_TOKEN_INVALID", "MIDDLEWARE_CHAT_CLIENT_TOKEN precisa ser um token exclusivo de 32 a 2048 caracteres sem espacos", http.StatusBadRequest)
 	}
 	if !cfg.Security.RedactLogs {
 		return security.NewError("ERR_LOG_REDACTION_REQUIRED", "MIDDLEWARE_REDACT_LOGS nao pode ser desabilitado", http.StatusBadRequest)

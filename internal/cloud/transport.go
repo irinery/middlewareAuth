@@ -19,6 +19,7 @@ import (
 const (
 	Anthropic  = "anthropic"
 	OpenRouter = "openrouter"
+	openAI     = "openai-api"
 	apiVersion = "2026-10-21"
 	maxBody    = 5 << 20
 )
@@ -40,6 +41,9 @@ func NewTransport(client *http.Client) *Transport {
 }
 
 func (t *Transport) endpoint(provider, path string) string {
+	if provider == openAI {
+		return "https://api.openai.com" + path
+	}
 	if provider == Anthropic {
 		return strings.TrimRight(t.AnthropicURL, "/") + path
 	}
@@ -87,6 +91,9 @@ func (t *Transport) request(ctx context.Context, provider, key, workspaceID, met
 		return nil, security.NewError("ERR_CLOUD_RESPONSE_INVALID", "resposta do provider invalida", http.StatusBadGateway)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		if provider == openAI && resp.StatusCode == http.StatusForbidden {
+			return nil, security.NewError("ERR_CHAT_PLAN_FORBIDDEN", "plano ChatGPT recusou a permissao", http.StatusForbidden)
+		}
 		return nil, statusError(resp.StatusCode)
 	}
 	return raw, nil

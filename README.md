@@ -96,6 +96,8 @@ POST http://localhost:18787/v1/projects/{projectId}/decisions/evaluate
 POST http://localhost:18787/v1/auth/client-token/rotate
 ```
 
+O contrato de [Chat Completions para clientes de texto](./docs/CHAT_COMPAT_CONTRACT.md) documenta a interface opcional e a configuração do Handy.
+
 O contrato generico e seus payloads estao em [docs/LLM_PROVIDER_CONTRACT.md](./docs/LLM_PROVIDER_CONTRACT.md). Rotas especificas continuam disponiveis para compatibilidade:
 
 ```text
