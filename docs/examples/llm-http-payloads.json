@@ -12,6 +12,7 @@
       "providerId",
       "projectId",
       "profileId",
+      "available",
       "authenticated",
       "status",
       "loginSessionId",
@@ -380,6 +381,7 @@
       "path": "/v1/projects/pockettrace/llm/status?providerId=openai&profileId=default"
     },
     "authenticatedResponse": {
+      "available": true,
       "authenticated": true,
       "providerId": "openai",
       "projectId": "pockettrace",
@@ -387,9 +389,19 @@
       "accountId": "account-123",
       "email": "user@example.com",
       "planType": "plus",
+      "expires": 4102444800000
+    },
+    "expiredResponse": {
+      "available": true,
+      "authenticated": false,
+      "providerId": "openai",
+      "projectId": "pockettrace",
+      "profileId": "default",
+      "accountId": "account-123",
       "expires": 1780000000000
     },
     "unauthenticatedResponse": {
+      "available": false,
       "authenticated": false,
       "providerId": "openai",
       "projectId": "pockettrace",
@@ -406,11 +418,12 @@
       }
     },
     "response": {
+      "available": true,
       "authenticated": true,
       "providerId": "openai",
       "projectId": "pockettrace",
       "profileId": "default",
-      "expires": 1780000000000
+      "expires": 4102444800000
     },
     "unsupportedResponse": {
       "error": {

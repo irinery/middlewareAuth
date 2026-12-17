@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/irinery/middlewareAuth/internal/auth"
@@ -30,8 +31,22 @@ type CallbackResult struct {
 	ProfileID string `json:"profileId"`
 }
 
+type credentialStatus struct {
+	Available     bool `json:"available"`
+	Authenticated bool `json:"authenticated"`
+}
+
+// API keys may have no expiry. OAuth access tokens require a future expiry.
+func localCredentialStatus(credential *auth.StoredOAuthCredential, providerID string, now int64) credentialStatus {
+	valid := credential.Expires > now || (providerID != providerOpenAI && credential.Expires == 0)
+	return credentialStatus{
+		Available:     true,
+		Authenticated: strings.TrimSpace(credential.Access) != "" && valid,
+	}
+}
+
 type StatusResponse struct {
-	Authenticated   bool   `json:"authenticated"`
+	credentialStatus
 	ProjectID       string `json:"projectId"`
 	ProfileID       string `json:"profileId"`
 	AccountID       string `json:"accountId,omitempty"`
@@ -219,19 +234,23 @@ func (h *Handler) openAIStatus(ctx context.Context, projectID, profileID string)
 	credential, err := h.store.LoadAuthProfile(ctx, projectID, profileID)
 	if err != nil {
 		if security.Code(err) == "ERR_AUTH_PROFILE_NOT_FOUND" {
-			return &StatusResponse{Authenticated: false, ProjectID: projectID, ProfileID: profileID}, nil
+			return &StatusResponse{ProjectID: projectID, ProfileID: profileID}, nil
 		}
 		return nil, err
 	}
+	return openAIStatusResponse(projectID, profileID, credential), nil
+}
+
+func openAIStatusResponse(projectID, profileID string, credential *auth.StoredOAuthCredential) *StatusResponse {
 	return &StatusResponse{
-		Authenticated:   true,
-		ProjectID:       projectID,
-		ProfileID:       profileID,
-		AccountID:       credential.AccountID,
-		Email:           credential.Email,
-		ChatGPTPlanType: credential.ChatGPTPlanType,
-		Expires:         credential.Expires,
-	}, nil
+		credentialStatus: localCredentialStatus(credential, providerOpenAI, time.Now().UnixMilli()),
+		ProjectID:        projectID,
+		ProfileID:        profileID,
+		AccountID:        credential.AccountID,
+		Email:            credential.Email,
+		ChatGPTPlanType:  credential.ChatGPTPlanType,
+		Expires:          credential.Expires,
+	}
 }
 
 func (h *Handler) handleRefresh(w http.ResponseWriter, r *http.Request, projectID string) {
@@ -249,15 +268,7 @@ func (h *Handler) refreshOpenAI(ctx context.Context, projectID, profileID string
 	if err != nil {
 		return nil, err
 	}
-	return &StatusResponse{
-		Authenticated:   true,
-		ProjectID:       projectID,
-		ProfileID:       profileID,
-		AccountID:       credential.AccountID,
-		Email:           credential.Email,
-		ChatGPTPlanType: credential.ChatGPTPlanType,
-		Expires:         credential.Expires,
-	}, nil
+	return openAIStatusResponse(projectID, profileID, credential), nil
 }
 
 func (h *Handler) saveOAuthCredentials(ctx context.Context, projectID, profileID string, credentials *oauth.OAuthCredentials) error {

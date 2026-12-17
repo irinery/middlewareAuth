@@ -30,12 +30,12 @@ type LMStudioAPIKeyResponse struct {
 }
 
 type LMStudioStatusResponse struct {
-	Authenticated bool   `json:"authenticated"`
-	ProviderID    string `json:"providerId"`
-	ProjectID     string `json:"projectId"`
-	ProfileID     string `json:"profileId"`
-	BaseURL       string `json:"baseUrl,omitempty"`
-	AccountID     string `json:"accountId,omitempty"`
+	credentialStatus
+	ProviderID string `json:"providerId"`
+	ProjectID  string `json:"projectId"`
+	ProfileID  string `json:"profileId"`
+	BaseURL    string `json:"baseUrl,omitempty"`
+	AccountID  string `json:"accountId,omitempty"`
 }
 
 func (h *Handler) handleLMStudioAPIKey(w http.ResponseWriter, r *http.Request, projectID string) {
@@ -105,17 +105,17 @@ func (h *Handler) lmStudioStatus(ctx context.Context, projectID, profileID strin
 	credential, err := h.store.LoadProviderCredential(ctx, "lmstudio", projectID, profileID)
 	if err != nil {
 		if security.Code(err) == "ERR_AUTH_PROFILE_NOT_FOUND" {
-			return &LMStudioStatusResponse{Authenticated: false, ProviderID: "lmstudio", ProjectID: projectID, ProfileID: profileID}, nil
+			return &LMStudioStatusResponse{ProviderID: "lmstudio", ProjectID: projectID, ProfileID: profileID}, nil
 		}
 		return nil, err
 	}
 	return &LMStudioStatusResponse{
-		Authenticated: true,
-		ProviderID:    "lmstudio",
-		ProjectID:     projectID,
-		ProfileID:     profileID,
-		BaseURL:       credential.BaseURL,
-		AccountID:     credential.AccountID,
+		credentialStatus: localCredentialStatus(credential, providerLMStudio, time.Now().UnixMilli()),
+		ProviderID:       "lmstudio",
+		ProjectID:        projectID,
+		ProfileID:        profileID,
+		BaseURL:          credential.BaseURL,
+		AccountID:        credential.AccountID,
 	}, nil
 }
 

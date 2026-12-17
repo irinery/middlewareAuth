@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/irinery/middlewareAuth/internal/auth"
 	"github.com/irinery/middlewareAuth/internal/decision"
@@ -28,6 +29,7 @@ type decisionLoginRequest struct {
 }
 
 type decisionLoginResponse struct {
+	Available     bool   `json:"available"`
 	ProviderID    string `json:"providerId"`
 	ProjectID     string `json:"projectId"`
 	ProfileID     string `json:"profileId"`
@@ -42,11 +44,11 @@ type decisionEvaluateRequest struct {
 }
 
 type decisionStatusResponse struct {
-	Authenticated bool   `json:"authenticated"`
-	ProviderID    string `json:"providerId"`
-	ProjectID     string `json:"projectId"`
-	ProfileID     string `json:"profileId"`
-	AccountID     string `json:"accountId,omitempty"`
+	credentialStatus
+	ProviderID string `json:"providerId"`
+	ProjectID  string `json:"projectId"`
+	ProfileID  string `json:"profileId"`
+	AccountID  string `json:"accountId,omitempty"`
 }
 
 func (h *Handler) handleDecisionProviders(w http.ResponseWriter, r *http.Request, projectID string) {
@@ -92,7 +94,7 @@ func (h *Handler) handleDecisionLogin(w http.ResponseWriter, r *http.Request, pr
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, decisionLoginResponse{ProviderID: providerID, ProjectID: projectID, ProfileID: profileID, Authenticated: true, SavedAt: saved.SavedAt})
+	writeJSON(w, http.StatusOK, decisionLoginResponse{Available: true, ProviderID: providerID, ProjectID: projectID, ProfileID: profileID, Authenticated: true, SavedAt: saved.SavedAt})
 }
 
 func (h *Handler) handleDecisionStatus(w http.ResponseWriter, r *http.Request, projectID string) {
@@ -110,7 +112,13 @@ func (h *Handler) handleDecisionStatus(w http.ResponseWriter, r *http.Request, p
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, decisionStatusResponse{Authenticated: true, ProviderID: providerID, ProjectID: projectID, ProfileID: profileID, AccountID: credential.AccountID})
+	writeJSON(w, http.StatusOK, decisionStatusResponse{
+		credentialStatus: localCredentialStatus(credential, providerID, time.Now().UnixMilli()),
+		ProviderID:       providerID,
+		ProjectID:        projectID,
+		ProfileID:        profileID,
+		AccountID:        credential.AccountID,
+	})
 }
 
 func (h *Handler) handleDecisionEvaluate(w http.ResponseWriter, r *http.Request, projectID string) {

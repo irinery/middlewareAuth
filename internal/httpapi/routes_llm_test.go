@@ -291,7 +291,7 @@ func TestLLMStatusKeepsProjectsIsolated(t *testing.T) {
 	_, err := handler.store.SaveAuthProfile(context.Background(), "pockettrace", "default", auth.StoredOAuthCredential{
 		Access:    "provider-secret",
 		Refresh:   "provider-refresh",
-		Expires:   1780000000000,
+		Expires:   time.Now().Add(time.Hour).UnixMilli(),
 		AccountID: "account-pockettrace",
 	})
 	if err != nil {

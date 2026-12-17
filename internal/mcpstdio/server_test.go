@@ -253,7 +253,7 @@ func TestLLMStatusMapsOpenAIResponse(t *testing.T) {
 		if r.URL.Query().Get("providerId") != "openai" || r.URL.Query().Get("profileId") != "default" {
 			t.Fatalf("query = %q", r.URL.RawQuery)
 		}
-		_, _ = w.Write([]byte(`{"authenticated":true,"providerId":"openai","projectId":"acme","profileId":"default","accountId":"acc-1","email":"user@example.com","planType":"plus","expires":1780000000000}`))
+		_, _ = w.Write([]byte(`{"available":true,"authenticated":false,"providerId":"openai","projectId":"acme","profileId":"default","accountId":"acc-1","email":"user@example.com","planType":"plus","expires":1780000000000}`))
 	}))
 	defer httpServer.Close()
 
@@ -270,7 +270,7 @@ func TestLLMStatusMapsOpenAIResponse(t *testing.T) {
 	if err := json.Unmarshal([]byte(text), &response); err != nil {
 		t.Fatal(err)
 	}
-	if response["providerId"] != "openai" || response["planType"] != "plus" || response["authenticated"] != true {
+	if response["providerId"] != "openai" || response["planType"] != "plus" || response["available"] != true || response["authenticated"] != false || response["expires"] != float64(1780000000000) {
 		t.Fatalf("response = %#v", response)
 	}
 }

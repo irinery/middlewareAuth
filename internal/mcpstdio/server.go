@@ -764,6 +764,7 @@ func cloneArgs(args map[string]any) map[string]any {
 
 func llmStatusResponse(providerID, projectID, profileID string, response map[string]any) map[string]any {
 	out := map[string]any{
+		"available":     boolFromMap(response, "available"),
 		"authenticated": boolFromMap(response, "authenticated"),
 		"providerId":    providerID,
 		"projectId":     stringFromMapOr(response, "projectId", projectID),
@@ -1115,7 +1116,7 @@ func toolDefinitions() []map[string]any {
 		{
 			"name":        "llm_status",
 			"title":       "LLM Auth Status",
-			"description": "Consulta credencial normalizada de um provider LLM.",
+			"description": "Consulta a credencial por projeto, provider e perfil. available indica credencial salva e authenticated indica validade local, sem refresh.",
 			"inputSchema": objectSchema(map[string]any{
 				"providerId": map[string]any{"type": "string", "default": "openai"},
 				"projectId":  map[string]any{"type": "string"},
@@ -1180,7 +1181,7 @@ func toolDefinitions() []map[string]any {
 		{
 			"name":        "openai_status",
 			"title":       "OpenAI Auth Status",
-			"description": "Consulta status de autenticacao de um projeto/perfil.",
+			"description": "Consulta a credencial OpenAI salva (available) e a validade local do acesso (authenticated).",
 			"inputSchema": objectSchema(map[string]any{
 				"projectId": map[string]any{"type": "string"},
 				"profileId": map[string]any{"type": "string"},

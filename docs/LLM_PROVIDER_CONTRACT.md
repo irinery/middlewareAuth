@@ -48,7 +48,7 @@ Requests com corpo tambem usam `Content-Type: application/json`. `projectId`, `p
 
 Enquanto `contractVersion` continuar em `middlewareauth.llm.v1`, estes nomes e
 significados sao estaveis: `providerId`, `projectId`, `profileId`,
-`authenticated`, `status`, `loginSessionId`, `events`, `responseId`, `usage`,
+`available`, `authenticated`, `status`, `loginSessionId`, `events`, `responseId`, `usage`,
 `outputText`, `outputContract.id`, `outputContract.schemaHash`,
 `outputContract.strict`, `outputContract.jsonSchema`, `error.code` e
 `error.message`. Campos opcionais podem ser
@@ -287,11 +287,35 @@ provider. Exemplos de todos os estados estao no fixture versionado.
 GET /v1/projects/{projectId}/llm/status?providerId={providerId}&profileId={profileId}
 ```
 
-Resposta:
+O status é local e isolado por `projectId`, `providerId` e `profileId`. O campo
+`available` indica que o middleware encontrou e leu a credencial salva.
+`authenticated` indica que existe um acesso preenchido e válido pelo prazo
+registrado. A consulta não faz refresh nem verifica a conexão com o provedor.
+
+| Estado da credencial | `available` | `authenticated` |
+| --- | --- | --- |
+| Ausente | `false` | `false` |
+| Salva com acesso vencido | `true` | `false` |
+| Salva com acesso válido | `true` | `true` |
+
+Para OAuth, o acesso vence quando `expires` é menor ou igual ao horário atual
+em milissegundos Unix. Sem um prazo válido, o acesso também fica inautivo.
+Uma chave de API sem vencimento registrado continua válida localmente.
+Revogações remotas só podem ser detectadas ao falar com o provedor.
+Erros de leitura ou descriptografia continuam sendo erros HTTP.
+
+Se o acesso venceu e o provedor anuncia `capabilities.refresh`, o cliente
+pode tentar renovar antes de pedir login. O resultado de uma sessão de login
+descreve aquela tentativa. Consulte o status da credencial para saber se o
+acesso continua válido. As rotas legadas `auth/openai/status` e
+`auth/lmstudio/status` usam os mesmos dois campos.
+
+Exemplo de acesso vencido
 
 ```json
 {
-  "authenticated": true,
+  "available": true,
+  "authenticated": false,
   "providerId": "openai",
   "projectId": "pockettrace",
   "profileId": "default",

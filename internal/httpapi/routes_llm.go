@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/irinery/middlewareAuth/internal/codex"
 	"github.com/irinery/middlewareAuth/internal/llmcontract"
@@ -109,15 +110,15 @@ type LLMLoginResponse struct {
 }
 
 type LLMStatusResponse struct {
-	Authenticated bool   `json:"authenticated"`
-	ProviderID    string `json:"providerId"`
-	ProjectID     string `json:"projectId"`
-	ProfileID     string `json:"profileId"`
-	AccountID     string `json:"accountId,omitempty"`
-	Email         string `json:"email,omitempty"`
-	PlanType      string `json:"planType,omitempty"`
-	BaseURL       string `json:"baseUrl,omitempty"`
-	Expires       int64  `json:"expires,omitempty"`
+	credentialStatus
+	ProviderID string `json:"providerId"`
+	ProjectID  string `json:"projectId"`
+	ProfileID  string `json:"profileId"`
+	AccountID  string `json:"accountId,omitempty"`
+	Email      string `json:"email,omitempty"`
+	PlanType   string `json:"planType,omitempty"`
+	BaseURL    string `json:"baseUrl,omitempty"`
+	Expires    int64  `json:"expires,omitempty"`
 }
 
 type llmRefreshRequest struct {
@@ -484,28 +485,19 @@ func (h *Handler) llmStatus(ctx context.Context, providerID, projectID, profileI
 		if err != nil {
 			return nil, err
 		}
-		return &LLMStatusResponse{
-			Authenticated: status.Authenticated,
-			ProviderID:    providerID,
-			ProjectID:     projectID,
-			ProfileID:     profileID,
-			AccountID:     status.AccountID,
-			Email:         status.Email,
-			PlanType:      status.ChatGPTPlanType,
-			Expires:       status.Expires,
-		}, nil
+		return openAILLMStatus(status), nil
 	case providerLMStudio:
 		status, err := h.lmStudioStatus(ctx, projectID, profileID)
 		if err != nil {
 			return nil, err
 		}
 		return &LLMStatusResponse{
-			Authenticated: status.Authenticated,
-			ProviderID:    providerID,
-			ProjectID:     projectID,
-			ProfileID:     profileID,
-			AccountID:     status.AccountID,
-			BaseURL:       status.BaseURL,
+			credentialStatus: status.credentialStatus,
+			ProviderID:       providerID,
+			ProjectID:        projectID,
+			ProfileID:        profileID,
+			AccountID:        status.AccountID,
+			BaseURL:          status.BaseURL,
 		}, nil
 	case providerAnthropic, providerOpenRouter:
 		credential, err := h.store.LoadProviderCredential(ctx, providerID, projectID, profileID)
@@ -515,7 +507,13 @@ func (h *Handler) llmStatus(ctx context.Context, providerID, projectID, profileI
 		if err != nil {
 			return nil, err
 		}
-		return &LLMStatusResponse{Authenticated: true, ProviderID: providerID, ProjectID: projectID, ProfileID: profileID, AccountID: credential.AccountID}, nil
+		return &LLMStatusResponse{
+			credentialStatus: localCredentialStatus(credential, providerID, time.Now().UnixMilli()),
+			ProviderID:       providerID,
+			ProjectID:        projectID,
+			ProfileID:        profileID,
+			AccountID:        credential.AccountID,
+		}, nil
 	default:
 		return nil, unknownProviderError(providerID)
 	}
@@ -541,16 +539,20 @@ func (h *Handler) handleLLMRefresh(w http.ResponseWriter, r *http.Request, proje
 		writeLLMError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, LLMStatusResponse{
-		Authenticated: status.Authenticated,
-		ProviderID:    providerID,
-		ProjectID:     projectID,
-		ProfileID:     profileID,
-		AccountID:     status.AccountID,
-		Email:         status.Email,
-		PlanType:      status.ChatGPTPlanType,
-		Expires:       status.Expires,
-	})
+	writeJSON(w, http.StatusOK, openAILLMStatus(status))
+}
+
+func openAILLMStatus(status *StatusResponse) *LLMStatusResponse {
+	return &LLMStatusResponse{
+		credentialStatus: status.credentialStatus,
+		ProviderID:       providerOpenAI,
+		ProjectID:        status.ProjectID,
+		ProfileID:        status.ProfileID,
+		AccountID:        status.AccountID,
+		Email:            status.Email,
+		PlanType:         status.ChatGPTPlanType,
+		Expires:          status.Expires,
+	}
 }
 
 func (h *Handler) handleLLMResponses(w http.ResponseWriter, r *http.Request, projectID string) {

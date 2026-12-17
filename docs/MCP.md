@@ -60,6 +60,12 @@ Jev usa as ferramentas separadas `decision_*`, que chamam
 providers conversacionais e nao aparecem em `llm_providers`. Veja o contrato em
 [`DECISION_PROVIDER_CONTRACT.md`](./DECISION_PROVIDER_CONTRACT.md).
 
+As ferramentas `llm_status`, `openai_status` e `decision_status` retornam
+`available` para a presença da credencial salva e `authenticated` para a
+validade local do acesso. Uma credencial vencida retorna `available: true` e
+`authenticated: false`. A consulta não renova o acesso. Veja o
+[contrato de status](./LLM_PROVIDER_CONTRACT.md#status-da-credencial).
+
 Defaults MCP:
 
 ```text

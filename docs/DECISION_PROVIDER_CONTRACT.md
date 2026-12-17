@@ -39,6 +39,11 @@ no OpenRouter e a salva criptografada. Status nunca devolve a chave:
 GET /v1/projects/{projectId}/decisions/status?providerId=typesafe-jev&profileId=default
 ```
 
+No login bem-sucedido e no status, `available` indica que há uma chave salva
+para aquele projeto, provedor e perfil. O campo `authenticated` indica que a
+chave está preenchida e dentro do prazo de validade local, quando houver.
+Sem chave, ambos são `false`. O status não consulta o provedor.
+
 ## Executar decisão
 
 ```http

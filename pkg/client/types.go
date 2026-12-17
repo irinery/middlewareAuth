@@ -64,6 +64,7 @@ type DecisionLoginRequest struct {
 }
 
 type DecisionStatus struct {
+	Available     bool   `json:"available"`
 	Authenticated bool   `json:"authenticated"`
 	ProviderID    string `json:"providerId"`
 	ProjectID     string `json:"projectId"`
